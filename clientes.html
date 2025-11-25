@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<title>Clientes</title>
+<style>
+  body{font-family:Arial, sans-serif; max-width:1100px; margin:20px auto}
+  nav{display:flex;gap:12px;margin-bottom:12px}
+  table{width:100%;border-collapse:collapse}
+  th,td{border:1px solid #ddd;padding:8px}
+  th{background:#007bff;color:#fff}
+  tr:hover{background:#f5f5f5}
+  .actions{display:flex;gap:8px}
+  .btn{padding:6px 10px;border-radius:6px;color:#fff;text-decoration:none}
+  .btn.primary{background:#007bff}
+  .btn.success{background:#28a745}
+  .btn.warning{background:#ffc107;color:#000}
+  .info{margin:12px 0;padding:10px;background:#f0f8ff;border:1px solid #cce5ff}
+  form.inline{display:flex;gap:8px;align-items:center}
+  form.inline input{padding:6px}
+</style>
+</head>
+<body>
+<h1>Clientes</h1>
+<nav>
+  <a class="btn" href="index.html">Volver</a>
+  <a class="btn primary" href="crear_cliente.html">Crear cliente</a>
+</nav>
+
+<div id="content">
+  <p class="info">Cargando clientes...</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+<script>
+const API_BASE = 'http://localhost:3000'; // Ajustar segun tu api
+
+async function cargarClientes() {
+  const content = document.getElementById('content');
+  try {
+    const res = await axios.get(API_BASE + '/clientes');
+    const clientes = res.data.data?.clientes || [];
+
+    if (!clientes.length) {
+      content.innerHTML = `
+        <p>Aún no hay clientes creados.</p>
+        <a class="btn primary" href="crear_cliente.html">Crear cliente nuevo</a>
+      `;
+      return;
+    }
+
+    // construir tabla
+    let html = '<table><thead><tr><th>ID</th><th>Nombre</th><th>RUT</th><th>Empresa</th><th>Acciones</th></tr></thead><tbody>';
+    clientes.forEach(c => {
+      html += `<tr data-id="${c.id}"><td>${c.id}</td><td>${c.nombre || ''}</td><td>${c.rut || ''}</td><td>${c.empresa || ''}</td><td class="actions"><button onclick="mostrarEditor(${c.id})" class="btn warning">Editar</button></td></tr>`;
+    });
+    html += '</tbody></table>';
+
+    // area para editor
+    html += '<div id="editor" style="margin-top:16px"></div>';
+
+    content.innerHTML = html;
+  } catch (err) {
+    console.error(err);
+    content.innerHTML = '<p>Error al cargar clientes. Ver consola.</p>';
+  }
+}
+
+async function mostrarEditor(id) {
+  const res = await axios.get(API_BASE + '/clientes');
+  const clientes = res.data.data?.clientes || [];
+  const cliente = clientes.find(c => Number(c.id) === Number(id));
+  if (!cliente) return alert('Cliente no encontrado');
+
+  const editor = document.getElementById('editor');
+  editor.innerHTML = `
+    <h3>Editar Cliente #${cliente.id}</h3>
+    <form id="formEditar" class="inline">
+      <input name="nombre" placeholder="Nombre" value="${cliente.nombre || ''}" />
+      <input name="rut" placeholder="RUT" value="${cliente.rut || ''}" />
+      <input name="empresa" placeholder="Empresa" value="${cliente.empresa || ''}" />
+      <button type="submit" class="btn success">Guardar</button>
+      <button type="button" class="btn" onclick="cancelarEdicion()">Cancelar</button>
+    </form>
+  `;
+
+  const form = document.getElementById('formEditar');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = {
+      nombre: form.nombre.value,
+      rut: form.rut.value,
+      empresa: form.empresa.value
+    };
+
+    try {
+      const put = await axios.put(API_BASE + '/clientes/' + cliente.id, data);
+      alert('Cliente actualizado');
+      cargarClientes();
+    } catch (err) {
+      console.error(err);
+      alert('Error actualizando cliente');
+    }
+  });
+}
+
+function cancelarEdicion() {
+  const editor = document.getElementById('editor');
+  if (editor) editor.innerHTML = '';
+}
+
+// cargar al inicio
+cargarClientes();
+</script>
+</body>
+</html>

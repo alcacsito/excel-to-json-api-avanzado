@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<title>Subir Excel y Mostrar JSON</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    max-width: 1400px;
+    margin: 20px auto;
+    padding: 20px;
+  }
+  
+  .container {
+    background: #f5f5f5;
+    padding: 20px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+  }
+  
+  input[type="file"] {
+    padding: 10px;
+    margin-right: 10px;
+  }
+  
+  button {
+    padding: 10px 20px;
+    background: #007bff;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  
+  button:hover {
+    background: #0056b3;
+  }
+  
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 20px;
+    background: white;
+  }
+  
+  th, td {
+    border: 1px solid #ddd;
+    padding: 8px;
+    text-align: left;
+    font-size: 12px;
+  }
+  
+  th {
+    background-color: #007bff;
+    color: white;
+    position: sticky;
+    top: 0;
+  }
+  
+  tr:nth-child(even) {
+    background-color: #f9f9f9;
+  }
+  
+  tr:hover {
+    background-color: #f0f0f0;
+  }
+  
+  .table-container {
+    max-height: 600px;
+    overflow-y: auto;
+  }
+  
+  .status {
+    padding: 10px;
+    margin: 10px 0;
+    border-radius: 4px;
+  }
+  
+  .success {
+    background: #d4edda;
+    color: #155724;
+    border: 1px solid #c3e6cb;
+  }
+  
+  .error {
+    background: #f8d7da;
+    color: #721c24;
+    border: 1px solid #f5c6cb;
+  }
+</style>
+</head>
+<body>
+<h1>Procesador de Excel - Libro de Remuneraciones</h1>
+
+<div class="container">
+  <h2>Subir Archivo Excel</h2>
+  <label for="clienteSelect">Cliente:</label>
+  <select id="clienteSelect">
+    <option value="">-- seleccionar cliente --</option>
+  </select>
+  <br/><br/>
+  <label for="libroSelect">Tipo de libro:</label>
+  <select id="libroSelect"></select>
+  <br/><br/>
+  <div>
+    <label>Start row (filas a saltar):</label>
+    <input type="number" id="startRow" value="5" min="0" />
+  </div>
+  <br/>
+  <div>
+    <label>Mappings (arrastrables — el orden determina el índice de columna en el Excel):</label>
+    <div id="mappingEditor" style="border:1px solid #ddd;padding:10px;border-radius:6px;background:#fafafa">
+      <p style="margin:0 0 8px 0">Arrastra para reordenar. El primer elemento corresponde a la columna 0 del Excel.</p>
+      <ul id="mappingList" style="list-style:none;padding:0;margin:0 0 8px 0;min-height:40px"></ul>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="newField" placeholder="Nombre del campo en BD (ej: fecha)" />
+        <button id="addFieldBtn" type="button" class="btn">Agregar campo</button>
+      </div>
+    </div>
+  </div>
+  <br/><br/>
+  <input type="file" id="excelFile" accept=".xlsx,.xls" />
+  <button onclick="uploadFile()">Procesar Excel</button>
+  <div id="status"></div>
+</div>
+
+<div class="table-container">
+  <h2>Datos Procesados</h2>
+  <table id="jsonTable">
+    <thead></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+<script>
+const API_BASE = 'http://localhost:3000'; // Ajustar según tu API
+
+async function uploadFile() {
+  const fileInput = document.getElementById('excelFile');
+  const statusDiv = document.getElementById('status');
+  
+  if (!fileInput.files.length) {
+    statusDiv.className = 'status error';
+    statusDiv.textContent = 'Por favor seleccione un archivo';
+    return;
+  }
+
+  statusDiv.className = 'status';
+  statusDiv.textContent = 'Procesando archivo...';
+
+  const formData = new FormData();
+  formData.append('file', fileInput.files[0]);
+  const libro = document.getElementById('libroSelect').value;
+  formData.append('libro', libro);
+
+  try {
+    // Construir mappings desde el editor arrastrable: el orden determina excelIndex
+    const mappingItems = Array.from(document.querySelectorAll('#mappingList .mapping-item'));
+    const mappingsArr = mappingItems.map((el, idx) => ({ 
+      excelIndex: idx, 
+      dbField: (el.querySelector('.field-name')?.value || '').trim(),
+      type: (el.querySelector('.field-type')?.value || 'text')
+    }));
+    formData.append('clientId', document.getElementById('clienteSelect').value || '');
+    formData.append('libro', document.getElementById('libroSelect').value || '');
+    formData.append('startRow', document.getElementById('startRow').value || '5');
+    formData.append('mappings', JSON.stringify(mappingsArr));
+
+    // usar endpoint flexible
+    const response = await axios.post(API_BASE + '/procesar-flex', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
+
+    console.log('Respuesta completa:', response.data);
+
+    const jsonData = response.data.data?.datos || [];
+    const mensaje = response.data.data?.mensaje || 'Proceso completado';
+    const total = response.data.data?.total_procesado || 0;
+    
+    if (jsonData.length === 0) {
+      statusDiv.className = 'status error';
+      statusDiv.textContent = 'No se encontraron datos en la respuesta';
+      console.log('Estructura recibida:', response.data);
+    } else {
+      statusDiv.className = 'status success';
+      statusDiv.textContent = `${mensaje} - Total procesado: ${total} registros`;
+      generarTablaDinamica(jsonData);
+    }
+  } catch (err) {
+    const error = err;
+    statusDiv.className = 'status error';
+    statusDiv.textContent = `Error: ${error.response?.data?.error || error.message}`;
+    console.error('Error completo:', error);
+    
+    const table = document.getElementById('jsonTable');
+    table.innerHTML = '<thead></thead><tbody></tbody>';
+  }
+}
+
+function generarTablaDinamica(jsonData) {
+  const table = document.getElementById('jsonTable');
+  const thead = table.querySelector('thead');
+  const tbody = table.querySelector('tbody');
+
+  thead.innerHTML = '';
+  tbody.innerHTML = '';
+
+  if (!jsonData.length) {
+    tbody.innerHTML = '<tr><td colspan="100%">No hay datos para mostrar</td></tr>';
+    return;
+  }
+
+  const encabezado = document.createElement('tr');
+  Object.keys(jsonData[0]).forEach(key => {
+    const th = document.createElement('th');
+    th.textContent = key.toUpperCase().replace(/_/g, ' ');
+    encabezado.appendChild(th);
+  });
+  thead.appendChild(encabezado);
+
+  jsonData.forEach(item => {
+    const fila = document.createElement('tr');
+    Object.values(item).forEach(value => {
+      const td = document.createElement('td');
+      td.textContent = value !== null ? value : '-';
+      fila.appendChild(td);
+    });
+    tbody.appendChild(fila);
+  });
+}
+</script>
+<script>
+// cargar clientes y libros
+async function cargarClientesYLibros() {
+  try {
+    // cargar clientes (simple GET a /clientes)
+    const c = await axios.get(API_BASE + '/clientes');
+    const clientes = c.data.data?.clientes || [];
+    const clienteSel = document.getElementById('clienteSelect');
+    clientes.forEach(cl => {
+      const opt = document.createElement('option');
+      opt.value = cl.id;
+      // Mostrar solo nombre y empresa para claridad
+      opt.textContent = (cl.nombre || '') + (cl.empresa ? ' (' + cl.empresa + ')' : '');
+      clienteSel.appendChild(opt);
+    });
+
+    // cargar libros desde /libros
+    const l = await axios.get(API_BASE + '/libros');
+    const libros = l.data.data?.libros || [];
+    const libroSel = document.getElementById('libroSelect');
+    libroSel.innerHTML = '';
+    libros.forEach(lb => {
+      const opt = document.createElement('option');
+      // intentar detectar un campo legible
+      const displayName = lb.tipo || lb.nombre || lb.name || lb.table_name || (typeof lb === 'string' ? lb : null) || 'libro';
+      // value será un identificador (preferiblemente table_name o tipo)
+      const valueId = lb.table_name || lb.tipo || lb.name || displayName;
+      opt.value = valueId;
+      opt.textContent = displayName;
+      libroSel.appendChild(opt);
+    });
+
+    // cuando cambie el libro, derivar una llave normalizada y cargar mappings por defecto
+    function deriveLibroKey(opt) {
+      if (!opt) return '';
+      const txt = (opt.value || opt.textContent || '').toString().toLowerCase();
+      if (txt.includes('remuner') || txt.includes('remuneraciones')) return 'remuneraciones';
+      if (txt.includes('venta')) return 'ventas';
+      if (txt.includes('honor') || txt.includes('honorarios')) return 'honorarios';
+      if (txt.includes('compra')) return 'compras';
+      // fallback: try to parse tipo if it's a JSON-like string
+      try {
+        const j = JSON.parse(opt.value);
+        if (j && j.tipo) return j.tipo.toString().toLowerCase();
+      } catch (e) {}
+      return txt;
+    }
+
+    libroSel.addEventListener('change', () => {
+      const opt = libroSel.options[libroSel.selectedIndex];
+      const key = deriveLibroKey(opt);
+      cargarMappingsPorDefecto(key);
+    });
+
+    // cargar mappings del primer libro por defecto
+    if (libroSel.options.length) {
+      const firstOpt = libroSel.options[0];
+      const key = deriveLibroKey(firstOpt);
+      cargarMappingsPorDefecto(key);
+    }
+  } catch (err) {
+    console.error('Error cargando clientes/libros', err);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', cargarClientesYLibros);
+</script>
+<script>
+// Default mappings per libro identifier (ahora con tipos)
+const defaultMappings = {
+  remuneraciones: [
+    {field:'numero', type:'integer'},{field:'rut', type:'numeric'},{field:'apellido_paterno', type:'text'},{field:'apellido_materno', type:'text'},
+    {field:'nombres', type:'text'},{field:'cargo', type:'text'},{field:'unidad_negocio', type:'text'},{field:'tipo_contrato', type:'text'},
+    {field:'fecha_inicio_contrato', type:'date'},{field:'fecha_termino_contrato', type:'date'},{field:'tipo_jornada', type:'text'},
+    {field:'n_afp', type:'text'},{field:'n_salud', type:'text'},{field:'dias_trabajados', type:'integer'},{field:'dias_licencia', type:'integer'},
+    {field:'sueldo_base_contrato', type:'numeric'},{field:'colacion_contrato', type:'numeric'},{field:'movilizacion_contrato', type:'numeric'},
+    {field:'sueldo_base', type:'numeric'},{field:'gratificacion', type:'numeric'},{field:'bono_produccion', type:'numeric'},
+    {field:'bono_venta', type:'numeric'},{field:'bono_navidad', type:'numeric'},{field:'bono_anual_imponible', type:'numeric'},
+    {field:'bono_imponible', type:'numeric'},{field:'aguinaldo_imponible', type:'numeric'},{field:'colacion', type:'numeric'},
+    {field:'movilizacion', type:'numeric'},{field:'asignacion_movil', type:'numeric'},{field:'movilizacion_2', type:'numeric'},
+    {field:'num_cargas_familiares', type:'integer'},{field:'cargas_familiares', type:'numeric'},{field:'afp', type:'numeric'},
+    {field:'salud', type:'numeric'},{field:'adicional_salud', type:'numeric'},{field:'seguro_cesantia', type:'numeric'},
+    {field:'apv', type:'numeric'},{field:'impuesto_unico', type:'numeric'},{field:'anticipo', type:'numeric'},
+    {field:'ccaf_prestamo', type:'numeric'},{field:'prestamo_empresa', type:'numeric'},{field:'retencion_adicional_ley_21252', type:'numeric'},
+    {field:'base_imponible', type:'numeric'},{field:'total_tributable', type:'numeric'},{field:'total_haberes_no_imp', type:'numeric'},
+    {field:'total_haberes', type:'numeric'},{field:'total_descuentos', type:'numeric'},{field:'liquido_a_pago', type:'numeric'}
+  ],
+  ventas: [
+    {field:'fecha', type:'date'},{field:'numero', type:'integer'},{field:'rut', type:'numeric'},{field:'nombre', type:'text'},
+    {field:'exento', type:'numeric'},{field:'neto', type:'numeric'},{field:'iva', type:'numeric'},
+    {field:'otros', type:'numeric'},{field:'total', type:'numeric'}
+  ],
+  honorarios: [
+    {field:'rut', type:'numeric'},{field:'nombre', type:'text'},{field:'numero', type:'integer'},{field:'unidad_negocio', type:'text'},
+    {field:'fecha', type:'date'},{field:'monto', type:'numeric'},{field:'retencion', type:'numeric'},
+    {field:'retencion_adicional', type:'numeric'},{field:'liquido', type:'numeric'},{field:'comentarios', type:'text'}
+  ],
+  compras: [
+    {field:'fecha', type:'date'},{field:'numero', type:'text'},{field:'rut', type:'numeric'},{field:'nombre', type:'text'},
+    {field:'exento', type:'numeric'},{field:'neto', type:'numeric'},{field:'iva', type:'numeric'},
+    {field:'iva_no_rec', type:'numeric'},{field:'otros', type:'numeric'},{field:'total', type:'numeric'}
+  ]
+};
+
+function clearMappings() {
+  const list = document.getElementById('mappingList');
+  if (list) list.innerHTML = '';
+}
+
+function addMappingItem(fieldName, fieldType = 'text') {
+  const list = document.getElementById('mappingList');
+  if (!list) return;
+  const li = document.createElement('li');
+  li.className = 'mapping-item';
+  li.draggable = true;
+  li.style.padding = '8px';
+  li.style.border = '1px solid #e0e0e0';
+  li.style.marginBottom = '6px';
+  li.style.display = 'flex';
+  li.style.alignItems = 'center';
+  li.style.gap = '8px';
+
+  const handle = document.createElement('span');
+  handle.textContent = '☰';
+  handle.style.cursor = 'grab';
+
+  const input = document.createElement('input');
+  input.className = 'field-name';
+  input.value = fieldName || '';
+  input.style.flex = '1';
+
+  const typeSelect = document.createElement('select');
+  typeSelect.className = 'field-type';
+  typeSelect.style.padding = '4px';
+  typeSelect.style.fontSize = '12px';
+  ['text', 'integer', 'numeric', 'date'].forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t;
+    opt.textContent = t;
+    if (t === fieldType) opt.selected = true;
+    typeSelect.appendChild(opt);
+  });
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'btn';
+  removeBtn.textContent = 'Eliminar';
+  removeBtn.addEventListener('click', () => { li.remove(); });
+
+  li.appendChild(handle);
+  li.appendChild(input);
+  li.appendChild(typeSelect);
+  li.appendChild(removeBtn);
+
+  // drag events
+  li.addEventListener('dragstart', (e) => {
+    try { e.dataTransfer.setData('text/plain', String(Array.from(list.children).indexOf(li))); } catch (ex) {}
+    li.style.opacity = '0.5';
+  });
+  li.addEventListener('dragend', () => { li.style.opacity = '1'; });
+
+  li.addEventListener('dragover', (e) => { e.preventDefault(); });
+  li.addEventListener('drop', (e) => {
+    e.preventDefault();
+    let fromIndex = -1;
+    try { fromIndex = Number(e.dataTransfer.getData('text/plain')); } catch (ex) { fromIndex = -1; }
+    const toIndex = Array.from(list.children).indexOf(li);
+    if (isNaN(fromIndex) || fromIndex === toIndex) return;
+    const items = Array.from(list.children);
+    const moving = items[fromIndex];
+    if (!moving) return;
+    if (fromIndex < toIndex) {
+      li.after(moving);
+    } else {
+      li.before(moving);
+    }
+  });
+
+  list.appendChild(li);
+}
+
+function cargarMappingsPorDefecto(libroId) {
+  clearMappings();
+  const key = (libroId || '').toString().toLowerCase();
+  const defaults = defaultMappings[key] || [];
+  if (defaults.length === 0) {
+    addMappingItem('campo1', 'text');
+    addMappingItem('campo2', 'text');
+  } else {
+    defaults.forEach(f => addMappingItem(f.field, f.type));
+  }
+}
+
+document.getElementById('addFieldBtn').addEventListener('click', () => {
+  const newField = document.getElementById('newField');
+  if (!newField) return;
+  const v = newField.value.trim();
+  if (!v) return alert('Ingrese un nombre de campo');
+  addMappingItem(v);
+  newField.value = '';
+});
+</script>
+</body>
+</html>
